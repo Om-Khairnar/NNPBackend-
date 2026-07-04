@@ -28,15 +28,15 @@ These are the 4 fundamental operations for managing data in any application.
 │      USERS SERVICE (Business Logic)      │
 │   - Validates data                       │
 │   - Handles error checking               │
-│   - Calls database methods               │
+│   - Calls repository methods             │
 └──────────────┬──────────────────────────┘
                │
                ▼
 ┌─────────────────────────────────────────┐
-│      PRISMA SERVICE (Database ORM)       │
+│  TYPEORM REPOSITORY (Database Access)    │
 │   - Connects to PostgreSQL               │
 │   - Manages queries                      │
-│   - Handles data translation             │
+│   - Handles entity mapping               │
 └──────────────┬──────────────────────────┘
                │
                ▼
@@ -294,11 +294,6 @@ export class PrismaService extends PrismaClient {
   }
 }
 ```
-
-**Lifecycle:**
-1. App starts → `onModuleInit()` → connects to PostgreSQL
-2. App receives requests → uses Prisma to query database
-3. App stops → `onModuleDestroy()` → closes connection
 
 ---
 

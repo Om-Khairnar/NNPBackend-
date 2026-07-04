@@ -5,40 +5,50 @@ import {
   NotFoundException,
   InternalServerErrorException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
-import { PrismaService } from '../prisma/prisma.service';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository } from 'typeorm';
+import { User } from './entities/user.entity';
 import { CreateUserDto, UpdateUserDto, UserResponseDto } from './dto';
 
 @Injectable()
 export class UsersService {
   private readonly logger = new Logger(UsersService.name);
 
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    @InjectRepository(User)
+    private readonly userRepository: Repository<User>,
+  ) {}
 
   async create(createUserDto: CreateUserDto): Promise<UserResponseDto> {
     this.logger.log(`Creating user with email: ${createUserDto.email}`);
 
     try {
-      const user = await this.prisma.user.create({
-        data: createUserDto,
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          createdAt: true,
-        },
+      // Check if email already exists
+      const existingUser = await this.userRepository.findOne({
+        where: { email: createUserDto.email },
       });
 
-      this.logger.log(`User created successfully with id: ${user.id}`);
-      return user;
+      if (existingUser) {
+        this.logger.warn(
+          `Email already exists in database: ${createUserDto.email}`,
+        );
+        throw new BadRequestException('Email already in use');
+      }
+
+      const user = this.userRepository.create(createUserDto);
+      const savedUser = await this.userRepository.save(user);
+
+      this.logger.log(`User created successfully with id: ${savedUser.id}`);
+
+      return {
+        id: savedUser.id,
+        name: savedUser.name,
+        email: savedUser.email,
+        createdAt: savedUser.createdAt,
+      };
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError) {
-        if (error.code === 'P2002') {
-          this.logger.warn(
-            `Email already exists in database: ${createUserDto.email}`,
-          );
-          throw new BadRequestException('Email already in use');
-        }
+      if (error instanceof BadRequestException) {
+        throw error;
       }
       this.logger.error(`Failed to create user: ${error.message}`, error.stack);
       throw new InternalServerErrorException('Failed to create user');
@@ -49,14 +59,14 @@ export class UsersService {
     this.logger.log('Fetching all users');
 
     try {
-      return await this.prisma.user.findMany({
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          createdAt: true,
-        },
-      });
+      const users = await this.userRepository.find();
+
+      return users.map((user) => ({
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        createdAt: user.createdAt,
+      }));
     } catch (error) {
       this.logger.error(`Failed to fetch users: ${error.message}`, error.stack);
       throw new InternalServerErrorException('Failed to fetch users');
@@ -67,14 +77,8 @@ export class UsersService {
     this.logger.log(`Fetching user with id: ${id}`);
 
     try {
-      const user = await this.prisma.user.findUnique({
+      const user = await this.userRepository.findOne({
         where: { id },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          createdAt: true,
-        },
       });
 
       if (!user) {
@@ -82,7 +86,12 @@ export class UsersService {
         throw new NotFoundException(`User with id ${id} not found`);
       }
 
-      return user;
+      return {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        createdAt: user.createdAt,
+      };
     } catch (error) {
       if (error instanceof NotFoundException) {
         throw error;
@@ -103,32 +112,47 @@ export class UsersService {
 
     try {
       // First check if user exists
-      await this.findOne(id);
-
-      const user = await this.prisma.user.update({
+      const user = await this.userRepository.findOne({
         where: { id },
-        data: updateUserDto,
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          createdAt: true,
-        },
       });
 
-      this.logger.log(`User updated successfully with id: ${id}`);
-      return user;
-    } catch (error) {
-      if (error instanceof NotFoundException) {
-        throw error;
+      if (!user) {
+        this.logger.warn(`User not found with id: ${id}`);
+        throw new NotFoundException(`User with id ${id} not found`);
       }
-      if (error instanceof Prisma.PrismaClientKnownRequestError) {
-        if (error.code === 'P2002') {
+
+      // Check if email already exists (if email is being updated)
+      if (updateUserDto.email && updateUserDto.email !== user.email) {
+        const existingUser = await this.userRepository.findOne({
+          where: { email: updateUserDto.email },
+        });
+
+        if (existingUser) {
           this.logger.warn(
             `Email already exists in database: ${updateUserDto.email}`,
           );
           throw new BadRequestException('Email already in use');
         }
+      }
+
+      // Update user
+      Object.assign(user, updateUserDto);
+      const updatedUser = await this.userRepository.save(user);
+
+      this.logger.log(`User updated successfully with id: ${id}`);
+
+      return {
+        id: updatedUser.id,
+        name: updatedUser.name,
+        email: updatedUser.email,
+        createdAt: updatedUser.createdAt,
+      };
+    } catch (error) {
+      if (
+        error instanceof NotFoundException ||
+        error instanceof BadRequestException
+      ) {
+        throw error;
       }
       this.logger.error(
         `Failed to update user with id ${id}: ${error.message}`,
@@ -143,20 +167,26 @@ export class UsersService {
 
     try {
       // First check if user exists
-      await this.findOne(id);
-
-      const user = await this.prisma.user.delete({
+      const user = await this.userRepository.findOne({
         where: { id },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          createdAt: true,
-        },
       });
 
+      if (!user) {
+        this.logger.warn(`User not found with id: ${id}`);
+        throw new NotFoundException(`User with id ${id} not found`);
+      }
+
+      // Delete user
+      await this.userRepository.remove(user);
+
       this.logger.log(`User deleted successfully with id: ${id}`);
-      return user;
+
+      return {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        createdAt: user.createdAt,
+      };
     } catch (error) {
       if (error instanceof NotFoundException) {
         throw error;
