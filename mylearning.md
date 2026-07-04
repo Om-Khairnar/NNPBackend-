@@ -1,0 +1,1 @@
+npx prisma migrate deploy ==>  applies all pending database migrations to your database.
